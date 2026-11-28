@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Seilspring-Zähler</title>
+    <style>
+        :root {
+            --bg: #0f0f13; --card: #1a1a22; --border: #2a2a38;
+            --accent: #00e5ff; --danger: #ff2e93; --muted: #55556a; --text: #e0e0ee;
+            --low: #3d8bff; --high: #00e08a;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; justify-content: center; padding: 16px; font-size: 14px; }
+        .app { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 10px; }
+        h1 { font-size: 1.3rem; color: var(--accent); font-weight: 700; letter-spacing: .05em; text-align: center; padding: 8px 0 4px; }
+
+        /* Stats */
+        .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .stat { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+        .stat.big { grid-column: 1/-1; text-align: center; }
+        .stat-label { font-size: .65rem; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); margin-bottom: 4px; }
+        .stat-num { font-size: 4rem; font-weight: 800; line-height: 1; color: var(--text); transition: color .1s; }
+        .stat-num.small { font-size: 2rem; }
+        .stat-num.flash { color: var(--accent); }
+        .stat-unit { font-size: .65rem; color: var(--muted); margin-top: 2px; }
+        .spm-bar { height: 2px; background: var(--border); border-radius: 1px; margin-top: 8px; overflow: hidden; }
+        .spm-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--danger)); transition: width .5s; width: 0%; }
+
+        /* Visualizer */
+        .viz { background: #000; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+        canvas { display: block; width: 100%; height: 120px; }
+        .info { display: flex; justify-content: space-between; font-size: .68rem; color: var(--muted); padding: 6px 10px; border-top: 1px solid var(--border); letter-spacing: .04em; }
+        .info b { color: var(--accent); font-weight: 600; }
+
+        /* Buttons */
+        .btn-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+        .btn { border: none; border-radius: 8px; font: 600 .85rem system-ui; cursor: pointer; padding: 13px 18px; text-transform: uppercase; letter-spacing: .05em; transition: opacity .15s; }
+        .btn:hover { opacity: .85; }
+        .btn-primary { background: var(--accent); color: #000; }
+        .btn-primary.stop { background: var(--danger); color: #fff; }
+        .btn-ghost { background: var(--border); color: var(--muted); }
+
+        /* Settings panel */
+        .panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+        .panel-tab-row { display: flex; border-bottom: 1px solid var(--border); }
+        .tab { flex: 1; padding: 9px; text-align: center; font-size: .72rem; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); cursor: pointer; border: none; background: none; transition: color .15s; }
+        .tab.active { color: var(--accent); border-bottom: 2px solid var(--accent); margin-bottom: -1px; }
+        .tab-body { display: none; flex-direction: column; gap: 14px; padding: 14px; }
+        .tab-body.active { display: flex; }
+        .hint { font-size: .66rem; color: var(--muted); line-height: 1.4; }
+
+        /* Sliders */
+        .row { display: flex; flex-direction: column; gap: 5px; }
+        .row-header { display: flex; justify-content: space-between; color: var(--muted); font-size: .72rem; }
+        .row-header span:last-child { color: var(--accent); }
+        input[type=range] { width: 100%; accent-color: var(--accent); }
+
+        /* Mode toggle */
+        .toggle-row { display: flex; gap: 6px; }
+        .tog { flex: 1; padding: 7px; border: 1px solid var(--border); background: none; color: var(--muted); border-radius: 7px; font-size: .68rem; cursor: pointer; text-transform: uppercase; letter-spacing: .08em; transition: all .15s; }
+        .tog.active { border-color: var(--accent); color: var(--accent); background: rgba(0,229,255,.07); }
+
+        /* Status */
+        .status-row { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: .7rem; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; }
+        .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); transition: background .3s; }
+        .dot.on { background: #7fff00; box-shadow: 0 0 6px #7fff00; animation: blink 1s infinite; }
+        @keyframes blink { 0%,100%{opacity:1}50%{opacity:.4} }
+
+        .flash-overlay { position: fixed; inset: 0; background: rgba(0,229,255,.04); pointer-events: none; opacity: 0; transition: opacity .08s; }
+        .flash-overlay.on { opacity: 1; }
+    </style>
+</head>
+<body>
+<div class="flash-overlay" id="flashOverlay"></div>
+<div class="app">
+    <h1>⬡ Sprungzähler</h1>
+
+    <div class="status-row">
+        <div class="dot" id="dot"></div>
+        <span id="statusText">Bereit</span>
+    </div>
+
+    <div class="stats">
+        <div class="stat big">
+            <div class="stat-label">Sprünge gesamt</div>
+            <div class="stat-num" id="counter">0</div>
+        </div>
+        <div class="stat">
+            <div class="stat-label">Sprünge / Min</div>
+            <div class="stat-num small" id="spmVal">—</div>
+            <div class="stat-unit">SPM</div>
+            <div class="spm-bar"><div class="spm-fill" id="spmBar"></div></div>
+        </div>
+        <div class="stat">
+            <div class="stat-label">Letzter Sprung</div>
+            <div class="stat-num small" id="lastJump">—</div>
+            <div class="stat-unit">Sekunden</div>
+        </div>
+    </div>
+
+    <div class="viz">
+        <canvas id="canvas"></canvas>
+        <div class="info">
+            <span>Takt: <b id="infoPeriod">—</b></span>
+            <span>Sperre: <b id="infoRefr">—</b></span>
+            <span>Taktquelle: <b id="infoBand">—</b></span>
+        </div>
+    </div>
+
+    <div class="btn-row">
+        <button class="btn btn-primary" id="startBtn">Starten</button>
+        <button class="btn btn-ghost" id="resetBtn">Reset</button>
+    </div>
+
+    <div class="panel">
+        <div class="panel-tab-row">
+            <button class="tab active" data-tab="basic">Einstellungen</button>
+            <button class="tab" data-tab="advanced">Erweitert</button>
+        </div>
+
+        <div class="tab-body active" id="tab-basic">
+            <div>
+                <div class="row-header" style="margin-bottom:7px;"><span>Zählen anhand von</span></div>
+                <div class="toggle-row">
+                    <button class="tog active" data-source="auto">Auto</button>
+                    <button class="tog" data-source="rope">Nur Seil</button>
+                    <button class="tog" data-source="land">Nur Landung</button>
+                </div>
+                <div class="hint" style="margin-top:6px">Auto nutzt Seilaufschlag und Landung gemeinsam und zählt pro Takt genau einmal.</div>
+            </div>
+            <div class="row">
+                <div class="row-header"><span>Empfindlichkeit (Anstieg)</span><span id="dRise">9 dB</span></div>
+                <input type="range" id="riseSlider" min="4" max="20" step="0.5" value="9">
+                <div class="hint">Kleiner = empfindlicher. So viel muss ein Geräusch innerhalb von 40 ms lauter werden.</div>
+            </div>
+            <div class="row">
+                <div class="row-header"><span>Start-Sperrzeit</span><span id="dFallback">300 ms</span></div>
+                <input type="range" id="fallbackSlider" min="150" max="600" step="10" value="300">
+                <div class="hint">Gilt nur in den ersten Sekunden, bis der Sprungtakt erkannt ist. Danach passt sich die Sperre automatisch an.</div>
+            </div>
+        </div>
+
+        <div class="tab-body" id="tab-advanced">
+            <div class="row">
+                <div class="row-header"><span>Mindestpegel über Rauschen</span><span id="dFloor">8 dB</span></div>
+                <input type="range" id="floorSlider" min="3" max="25" step="0.5" value="8">
+            </div>
+            <div class="row">
+                <div class="row-header"><span>Tempo-Sperre (Anteil vom Takt)</span><span id="dFactor">0.60</span></div>
+                <input type="range" id="factorSlider" min="0.5" max="0.85" step="0.01" value="0.6">
+                <div class="hint">Nach einem gezählten Sprung wird für diesen Anteil der Sprungdauer nichts mehr gezählt. Muss zwischen 0.5 und 1 liegen.</div>
+            </div>
+            <div class="row-header" style="padding-top:4px;border-top:1px solid var(--border)"><span>Frequenzbänder</span></div>
+            <div class="row">
+                <div class="row-header"><span>Landung (Tiefpass) bis</span><span id="dLowHz">300 Hz</span></div>
+                <input type="range" id="lowHzSlider" min="120" max="800" step="10" value="300">
+            </div>
+            <div class="row">
+                <div class="row-header"><span>Seil (Hochpass) ab</span><span id="dHighHz">2000 Hz</span></div>
+                <input type="range" id="highHzSlider" min="800" max="6000" step="100" value="2000">
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+// ==CORE-START==
+/*
+ * Onset-Erkennung pro Frequenzband. Läuft im AudioWorklet (Audio-Thread) auf
+ * Blöcken von 128 Samples (~2.7 ms), also unabhängig von der Bildwiederholrate.
+ * Band 0 = tiefe Frequenzen (Landung), Band 1 = hohe Frequenzen (Seil).
+ * Ein Onset ist ein schneller Pegelanstieg gegenüber den letzten ~40 ms.
+ */
+class BandOnsetDetector {
+    constructor(sampleRate) {
+        this.blockDur = 128 / sampleRate;
+        this.params = { riseDb: 9, floorDb: 8, minGap: 0.07 };
+        this.histLen = Math.max(4, Math.round(0.04 / this.blockDur));
+        const release = [0.012, 0.006];
+        this.b = [0, 1].map(i => ({
+            env: 1e-12, decay: Math.exp(-this.blockDur / release[i]),
+            hist: new Float32Array(this.histLen).fill(-120), hi: 0,
+            noise: -90, db: -120, last: -1, lastPeak: -120, warm: 0, pending: null,
+        }));
+    }
+    processBlock(c0, c1, t) {
+        const out = [];
+        const chans = [c0, c1];
+        for (let k = 0; k < 2; k++) {
+            const s = this.b[k], x = chans[k];
+            let ms = 0;
+            for (let i = 0; i < x.length; i++) ms += x[i] * x[i];
+            ms /= x.length;
+            // Hüllkurve mit schnellem Anstieg und kurzer Abklingzeit (glättet tiefe Frequenzen)
+            s.env = Math.max(ms, s.env * s.decay);
+            const db = 10 * Math.log10(s.env + 1e-12);
+            let ref = 0;
+            for (let i = 0; i < this.histLen; i++) ref += s.hist[i];
+            ref /= this.histLen;
+            // Rauschboden: fällt schnell, steigt langsam
+            if (s.warm < 200) { s.noise += (db - s.noise) * 0.05; s.warm++; }
+            else if (db < s.noise) s.noise += (db - s.noise) * 0.03;
+            else s.noise += (db - s.noise) * 0.0005;
+            // Nach dem Auslösen noch 30 ms den Spitzenpegel messen, dann melden
+            if (s.pending) {
+                if (db > s.pending.peak) s.pending.peak = db;
+                if (t >= s.pending.t + 0.03) {
+                    out.push({ type: 'onset', band: k, t: s.pending.t, peak: s.pending.peak });
+                    s.lastPeak = s.pending.peak; s.pending = null;
+                }
+            }
+            const rise = db - ref;
+            if (s.warm >= 100 && !s.pending && rise > this.params.riseDb &&
+                db > s.noise + this.params.floorDb &&
+                (t - s.last > this.params.minGap || db > s.lastPeak + 6)) {   // deutlich lauter darf die Pause durchbrechen
+                s.last = t;
+                s.pending = { t, peak: db };
+            }
+            s.hist[s.hi] = db; s.hi = (s.hi + 1) % this.histLen; s.db = db;
+        }
+        return out;
+    }
+    levels() { return [this.b[0].db - this.b[0].noise, this.b[1].db - this.b[1].noise]; }
+}
+
+/*
+ * Entscheidet, welche Onsets als Sprung gezählt werden.
+ *
+ * 1. Pegel: Jedes Band hört auch das andere Geräusch, nur leiser (Übersprechen).
+ *    Ein Onset gilt nur als "eigenes" Geräusch, wenn er nahe am typischen
+ *    Spitzenpegel dieses Bandes liegt.
+ * 2. Takt: Pro Sprung gibt es genau einen Seilaufschlag, also ist mindestens ein
+ *    Band sauber periodisch mit der Sprungdauer T. Das regelmäßigere Band wird
+ *    zum Taktgeber.
+ * 3. Zählen: Gezählt werden nur Onsets des Taktgeber-Bandes, mit einer Sperre
+ *    von 0.6·T gegen Mehrfachauslösung. Das andere Band dient nur als Beleg,
+ *    um einen verpassten Sprung nachzutragen.
+ * 4. Anlauf: Bis T bekannt ist, wird mit fester Sperrzeit gezählt. Sobald T
+ *    feststeht, wird der Anlauf rückwirkend mit den richtigen Regeln neu gezählt.
+ */
+class JumpTracker {
+    constructor() {
+        this.params = { factor: 0.6, fallback: 0.3, source: 'auto', levelRange: 9 };
+        this.reset();
+    }
+    reset() {
+        this.total = 0;
+        this.peaks = [[], []];
+        this.newSegment();
+    }
+    newSegment() {
+        this.times = [[], []];
+        this.period = null; this.periodBand = null;
+        this.seg = { events: [], n: [0, 0], count: 0, lastCount: -Infinity, lastBand: null, locked: false, lastOther: -Infinity };
+        this.lastAny = -Infinity;
+    }
+    get count() { return this.total + this.seg.count; }
+
+    static median(a) {
+        const s = [...a].sort((x, y) => x - y), m = s.length >> 1;
+        return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+    }
+    static bandStats(ts) {
+        const iv = [];
+        for (let i = 1; i < ts.length; i++) {
+            const d = ts[i] - ts[i - 1];
+            if (d >= 0.2 && d <= 1.5) iv.push(d);
+        }
+        if (iv.length < 5) return null;
+        const r = iv.slice(-8);
+        const med = JumpTracker.median(r);
+        const mad = JumpTracker.median(r.map(v => Math.abs(v - med)));
+        return { T: med, reg: mad / med };
+    }
+    updatePeriod() {
+        const st = [0, 1].map(b => { const s = JumpTracker.bandStats(this.times[b]); return s && s.reg < 0.12 ? { ...s, b } : null; });
+        const good = st.filter(Boolean);
+        if (!good.length) return;                      // letzte Schätzung behalten
+        // Erst festlegen, wenn beide Bänder auswertbar sind oder eines lange genug allein regelmäßig war
+        if (this.period === null && good.length < 2 && this.seg.n[1 - good[0].b] >= 5) return;
+        let pick = good[0];
+        if (good.length === 2) {
+            const [a, c] = good;
+            const ratio = Math.max(a.T, c.T) / Math.min(a.T, c.T);
+            const cur = good.find(g => g.b === this.periodBand);
+            if (ratio > 1.7 && ratio < 2.3) pick = cur || (a.T > c.T ? a : c);   // doppelt so schnell = hört zwei Geräusche pro Sprung
+            else {
+                pick = a.reg <= c.reg ? a : c;
+                if (cur && cur !== pick && pick.reg > cur.reg - 0.05) pick = cur;   // Hysterese
+            }
+        }
+        this.period = pick.T; this.periodBand = pick.b;
+    }
+    refractory(T = this.period) {
+        return T ? Math.min(0.9, Math.max(0.15, this.params.factor * T)) : this.params.fallback;
+    }
+    isStrong(band, peak) {
+        const p = this.peaks[band];
+        p.push(peak); if (p.length > 10) p.shift();
+        const sorted = [...p].sort((x, y) => y - x);
+        const ref = p.length < 4 ? sorted[0] : sorted[1];   // zweitlautester (robust gegen Ausreißer)
+        return peak >= ref - this.params.levelRange;
+    }
+    decide(seg, band, t, T) {
+        if (!T) {
+            if (t - seg.lastCount >= this.params.fallback) { seg.count++; seg.lastCount = t; seg.lastBand = band; return true; }
+            return false;
+        }
+        if (band !== this.periodBand) { seg.lastOther = t; return false; }
+        const dt = t - seg.lastCount;
+        // Nach einem Wechsel des Taktgebers ist die Phase verschoben: auf den nächsten Takt runden
+        const minDt = (seg.lastBand === null || seg.lastBand === band) ? this.refractory(T) : 0.5 * T;
+        if (dt < minDt) return false;
+        // Genau ein Sprung verpasst? Nur nachtragen, wenn das andere Band dazwischen etwas gehört hat
+        // (und der letzte Zählpunkt vom selben Band stammt, sonst stimmt die Phase nicht).
+        if (seg.lastBand === band && dt > 1.5 * T && dt < 2.5 * T &&
+            seg.lastOther > seg.lastCount + 0.5 * T && seg.lastOther < t - 0.5 * T) seg.count++;
+        seg.count++; seg.lastCount = t; seg.lastBand = band;
+        return true;
+    }
+    onOnset(band, t, peak = 0) {
+        if (t - this.lastAny > 2.0) {                  // Pause -> neues Segment, Takt neu lernen
+            this.total += this.seg.count;
+            this.newSegment();
+        }
+        this.lastAny = t;
+        const src = this.params.source;
+        const used = (src === 'auto' || (src === 'rope' ? band === 1 : band === 0)) && this.isStrong(band, peak);
+        if (!used) return { counted: false, used: false };
+        const ts = this.times[band];
+        ts.push(t); if (ts.length > 12) ts.shift();
+        const seg = this.seg;
+        seg.n[band]++;
+        this.updatePeriod();
+        if (seg.events.length < 2000) seg.events.push({ band, t, T: this.period, pb: this.periodBand });
+        if (this.period && (!seg.locked || this.periodBand !== seg.lockedBand)) {
+            // Takt erkannt oder Taktgeber gewechselt: Segment mit den richtigen Regeln neu zählen
+            seg.locked = true; seg.lockedBand = this.periodBand;
+            const before = seg.count;
+            seg.count = 0; seg.lastCount = -Infinity; seg.lastOther = -Infinity; seg.lastBand = null;
+            // Jedes Ereignis mit dem Takt bewerten, der damals galt (Tempo kann sich ändern)
+            // (aber nur Werte vom selben Taktgeber, andere könnten ein halber Takt gewesen sein)
+            const pb = this.periodBand;
+            const firstT = (seg.events.find(e => e.T && e.pb === pb) || {}).T || this.period;
+            for (const e of seg.events) this.decide(seg, e.band, e.t, (e.pb === pb && e.T) || firstT);
+            return { counted: seg.count !== before && seg.lastCount === t, used: true, recount: true };
+        }
+        return { counted: this.decide(seg, band, t, this.period), used: true };
+    }
+}
+// ==CORE-END==
+
+const WORKLET_SRC = BandOnsetDetector.toString() + `
+class OnsetProcessor extends AudioWorkletProcessor {
+    constructor() {
+        super();
+        this.det = new BandOnsetDetector(sampleRate);
+        this.n = 0;
+        this.port.onmessage = e => Object.assign(this.det.params, e.data);
+    }
+    process(inputs) {
+        const inp = inputs[0];
+        if (inp && inp.length) {
+            const evs = this.det.processBlock(inp[0], inp[1] || inp[0], currentTime);
+            for (const ev of evs) this.port.postMessage(ev);
+            if (++this.n >= 4) { this.n = 0; this.port.postMessage({ type: 'env', t: currentTime, v: this.det.levels() }); }
+        }
+        return true;
+    }
+}
+registerProcessor('onset-processor', OnsetProcessor);`;
+
+let audioCtx, stream, lowFilter, highFilter, procNode, detectorPort, fallbackDet;
+let isListening = false, rafId, uiInterval, wakeLock = null;
+let lastJumpWall = null;
+const tracker = new JumpTracker();
+const jumpTimes = [];
+const envBuf = [];      // {t, l, h}
+const marks = [];       // {t, band, counted, used}
+const VIEW_SEC = 4;
+
+const $ = id => document.getElementById(id);
+
+// ---------- UI-Verdrahtung ----------
+document.querySelectorAll('.tab').forEach(tab => tab.onclick = () => {
+    document.querySelectorAll('.tab-body').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    $('tab-' + tab.dataset.tab).classList.add('active');
+    tab.classList.add('active');
+});
+document.querySelectorAll('[data-source]').forEach(btn => btn.onclick = () => {
+    document.querySelectorAll('[data-source]').forEach(b => b.classList.toggle('active', b === btn));
+    tracker.params.source = btn.dataset.source;
+    tracker.total += tracker.seg.count; tracker.newSegment();
+});
+
+function bindSlider(id, labelId, fmt, apply) {
+    const el = $(id);
+    const upd = () => { const v = parseFloat(el.value); $(labelId).textContent = fmt(v); apply(v); };
+    el.addEventListener('input', upd); upd();
+}
+function sendDetParams(p) {
+    if (detectorPort) detectorPort.postMessage(p);
+    if (fallbackDet) Object.assign(fallbackDet.params, p);
+}
+const detParams = { riseDb: 9, floorDb: 8 };
+bindSlider('riseSlider', 'dRise', v => v + ' dB', v => { detParams.riseDb = v; sendDetParams({ riseDb: v }); });
+bindSlider('floorSlider', 'dFloor', v => v + ' dB', v => { detParams.floorDb = v; sendDetParams({ floorDb: v }); });
+bindSlider('fallbackSlider', 'dFallback', v => v + ' ms', v => tracker.params.fallback = v / 1000);
+bindSlider('factorSlider', 'dFactor', v => v.toFixed(2), v => tracker.params.factor = v);
+bindSlider('lowHzSlider', 'dLowHz', v => v + ' Hz', v => { if (lowFilter) lowFilter.frequency.value = v; });
+bindSlider('highHzSlider', 'dHighHz', v => v + ' Hz', v => { if (highFilter) highFilter.frequency.value = v; });
+
+// ---------- Zählen ----------
+function handleOnset(ev) {
+    const r = tracker.onOnset(ev.band, ev.t, ev.peak);
+    marks.push({ t: ev.t, band: ev.band, counted: r.counted, used: r.used });
+    if (r.recount) $('counter').textContent = tracker.count;
+    if (!r.counted) return;
+    $('counter').textContent = tracker.count;
+    $('counter').classList.add('flash'); setTimeout(() => $('counter').classList.remove('flash'), 120);
+    const fo = $('flashOverlay'); fo.classList.add('on'); setTimeout(() => fo.classList.remove('on'), 80);
+    lastJumpWall = Date.now();
+    jumpTimes.push(ev.t);
+    updateSPM();
+}
+function handleEnv(t, v) {
+    envBuf.push({ t, l: v[0], h: v[1] });
+}
+
+function updateSPM() {
+    const now = jumpTimes[jumpTimes.length - 1];
+    while (jumpTimes.length && now - jumpTimes[0] > 20) jumpTimes.shift();
+    if (jumpTimes.length < 2) { $('spmVal').textContent = '—'; $('spmBar').style.width = '0%'; return; }
+    const span = jumpTimes[jumpTimes.length - 1] - jumpTimes[0];
+    const spm = Math.round((jumpTimes.length - 1) / span * 60);
+    $('spmVal').textContent = spm;
+    $('spmBar').style.width = Math.min(100, Math.max(0, (spm - 40) / 160 * 100)) + '%';
+}
+
+function updateInfo() {
+    if (lastJumpWall !== null) $('lastJump').textContent = ((Date.now() - lastJumpWall) / 1000).toFixed(1);
+    $('infoPeriod').textContent = tracker.period ? Math.round(tracker.period * 1000) + ' ms' : 'lernt…';
+    $('infoRefr').textContent = Math.round(tracker.refractory() * 1000) + ' ms';
+    $('infoBand').textContent = tracker.periodBand === null ? '—' : (tracker.periodBand === 1 ? 'Seil' : 'Landung');
+}
+
+$('resetBtn').onclick = () => {
+    tracker.reset();
+    $('counter').textContent = '0';
+    jumpTimes.length = 0; $('spmVal').textContent = '—'; $('spmBar').style.width = '0%';
+    $('lastJump').textContent = '—'; lastJumpWall = null;
+    marks.length = 0;
+    updateInfo();
+};
+
+$('startBtn').onclick = () => isListening ? stopAudio() : startAudio();
+
+// ---------- Audio ----------
+async function startAudio() {
+    try {
+        stream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+        });
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') await audioCtx.resume();
+        const src = audioCtx.createMediaStreamSource(stream);
+
+        // Zwei Bänder: tief (Landung) und hoch (Seil)
+        const hp50 = audioCtx.createBiquadFilter(); hp50.type = 'highpass'; hp50.frequency.value = 50;
+        lowFilter = audioCtx.createBiquadFilter(); lowFilter.type = 'lowpass'; lowFilter.frequency.value = parseFloat($('lowHzSlider').value);
+        highFilter = audioCtx.createBiquadFilter(); highFilter.type = 'highpass'; highFilter.frequency.value = parseFloat($('highHzSlider').value);
+        const merger = audioCtx.createChannelMerger(2);
+        src.connect(hp50); hp50.connect(lowFilter); lowFilter.connect(merger, 0, 0);
+        src.connect(highFilter); highFilter.connect(merger, 0, 1);
+
+        const mute = audioCtx.createGain(); mute.gain.value = 0; mute.connect(audioCtx.destination);
+
+        if (audioCtx.audioWorklet) {
+            const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
+            await audioCtx.audioWorklet.addModule(url);
+            procNode = new AudioWorkletNode(audioCtx, 'onset-processor', {
+                numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
+                channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'discrete',
+            });
+            detectorPort = procNode.port;
+            detectorPort.onmessage = e => {
+                const d = e.data;
+                if (d.type === 'onset') handleOnset(d); else if (d.type === 'env') handleEnv(d.t, d.v);
+            };
+            detectorPort.postMessage(detParams);
+        } else {
+            // Fallback für alte Browser ohne AudioWorklet
+            fallbackDet = new BandOnsetDetector(audioCtx.sampleRate);
+            Object.assign(fallbackDet.params, detParams);
+            const BS = 1024;
+            procNode = audioCtx.createScriptProcessor(BS, 2, 1);
+            let n = 0;
+            procNode.onaudioprocess = e => {
+                const a = e.inputBuffer.getChannelData(0), b = e.inputBuffer.getChannelData(1);
+                const t0 = audioCtx.currentTime - BS / audioCtx.sampleRate;
+                for (let i = 0; i < BS; i += 128) {
+                    const t = t0 + i / audioCtx.sampleRate;
+                    for (const ev of fallbackDet.processBlock(a.subarray(i, i + 128), b.subarray(i, i + 128), t)) handleOnset(ev);
+                    if (++n >= 4) { n = 0; handleEnv(t, fallbackDet.levels()); }
+                }
+            };
+        }
+        merger.connect(procNode);
+        procNode.connect(mute);
+
+        isListening = true;
+        $('startBtn').textContent = 'Stoppen'; $('startBtn').classList.add('stop');
+        $('dot').classList.add('on'); $('statusText').textContent = 'Aktiv';
+        uiInterval = setInterval(updateInfo, 100);
+        try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (_) {}
+        draw();
+    } catch (e) {
+        console.error(e);
+        $('statusText').textContent = 'Mikrofonzugriff fehlgeschlagen';
+    }
+}
+
+function stopAudio() {
+    isListening = false;
+    if (rafId) cancelAnimationFrame(rafId);
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    if (audioCtx) audioCtx.close();
+    audioCtx = null; detectorPort = null; fallbackDet = null; lowFilter = highFilter = null;
+    if (uiInterval) { clearInterval(uiInterval); uiInterval = null; }
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    $('startBtn').textContent = 'Starten'; $('startBtn').classList.remove('stop');
+    $('dot').classList.remove('on'); $('statusText').textContent = 'Gestoppt';
+    const c = $('canvas'); c.getContext('2d').clearRect(0, 0, c.width, c.height);
+}
+
+// ---------- Visualisierung: Pegelverlauf der beiden Bänder, letzte 4 s ----------
+function draw() {
+    if (!isListening) return;
+    rafId = requestAnimationFrame(draw);
+    const canvas = $('canvas');
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(canvas.clientWidth * dpr)) {
+        canvas.width = Math.round(canvas.clientWidth * dpr); canvas.height = Math.round(canvas.clientHeight * dpr);
+    }
+    const W = canvas.width, H = canvas.height, ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    if (!envBuf.length) return;
+
+    const tNow = envBuf[envBuf.length - 1].t, t0 = tNow - VIEW_SEC;
+    while (envBuf.length && envBuf[0].t < t0) envBuf.shift();
+    while (marks.length && marks[0].t < t0) marks.shift();
+    const xOf = t => (t - t0) / VIEW_SEC * W;
+    const yOf = v => H - 3 * dpr - Math.max(0, Math.min(1, v / 50)) * (H - 18 * dpr);
+
+    // Mindestpegel-Linie
+    ctx.strokeStyle = 'rgba(255,46,147,.45)'; ctx.lineWidth = dpr; ctx.setLineDash([4 * dpr, 4 * dpr]);
+    const fy = yOf(detParams.floorDb);
+    ctx.beginPath(); ctx.moveTo(0, fy); ctx.lineTo(W, fy); ctx.stroke(); ctx.setLineDash([]);
+
+    // Gezählte Sprünge als Balken, ignorierte Onsets als kleine Striche oben
+    for (const m of marks) {
+        const x = xOf(m.t);
+        if (m.counted) {
+            ctx.fillStyle = 'rgba(0,229,255,.22)'; ctx.fillRect(x - dpr, 0, 2 * dpr, H);
+            ctx.fillStyle = '#00e5ff'; ctx.fillRect(x - 2 * dpr, 0, 4 * dpr, 6 * dpr);
+        } else {
+            ctx.fillStyle = m.used ? (m.band ? '#00e08a' : '#3d8bff') : '#444';
+            ctx.globalAlpha = .6; ctx.fillRect(x - dpr, m.band ? 0 : 7 * dpr, 2 * dpr, 6 * dpr); ctx.globalAlpha = 1;
+        }
+    }
+
+    // Pegelkurven
+    for (const [key, col] of [['l', '#3d8bff'], ['h', '#00e08a']]) {
+        ctx.strokeStyle = col; ctx.lineWidth = 1.5 * dpr; ctx.beginPath();
+        envBuf.forEach((p, i) => { const x = xOf(p.t), y = yOf(p[key]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+        ctx.stroke();
+    }
+
+    ctx.font = `${10 * dpr}px system-ui`;
+    ctx.fillStyle = '#3d8bff'; ctx.fillText('Landung', W - 98 * dpr, 12 * dpr);
+    ctx.fillStyle = '#00e08a'; ctx.fillText('Seil', W - 40 * dpr, 12 * dpr);
+}
+</script>
+</body>
+</html>
